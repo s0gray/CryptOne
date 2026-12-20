@@ -91,7 +91,8 @@ static void testBlobRoundTrip() {
 		CHECK(crypto::decryptBlob(key, id, encIn, dec, &h2) == size);
 		CHECK(dec.str() == plain);
 		CHECK(h1.final() == h2.final());
-		CHECK(enc.str().find(plain.substr(0, 64)) == std::string::npos || size == 0);
+		if (size >= 64) // a short plaintext can occur in random ciphertext by chance
+			CHECK(enc.str().find(plain.substr(0, 64)) == std::string::npos);
 	}
 }
 
