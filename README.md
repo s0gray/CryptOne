@@ -30,7 +30,7 @@ cryptone open ~/iCloudDrive                     # asks for the password
 cryptone get /taxes ~/restore
 ```
 
-`cryptone help` lists all commands. The vault lives in `~/.cryptone` (or `--vault DIR`, `$CRYPTONE_VAULT`).
+`cryptone help` lists all commands. Guide in Russian: [docs/GUIDE.ru.md](docs/GUIDE.ru.md). The vault lives in `~/.cryptone` (or `--vault DIR`, `$CRYPTONE_VAULT`).
 
 Current limits (phase 1): one writer at a time (the newest catalog wins); files already in the vault are not re-copied when you add a backend or raise `replicas` (the replicator comes in phase 2); one version per file.
 
