@@ -20,4 +20,6 @@ endif()
 add_executable(CryptOne CryptOneApp.cpp)
 target_link_libraries(CryptOne PRIVATE cryptone_core)
 
-install(TARGETS CryptOne RUNTIME DESTINATION bin)
+if(CRYPTONE_INSTALL_LEGACY)
+    install(TARGETS CryptOne RUNTIME DESTINATION bin)
+endif()
