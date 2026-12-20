@@ -18,17 +18,18 @@ jobs:
     steps:
     - uses: actions/checkout@v4
 
-    - name: Install libsodium (Linux)
+    - name: Install libsodium and SQLite (Linux)
       if: runner.os == 'Linux'
-      run: sudo apt-get update && sudo apt-get install -y libsodium-dev pkg-config
+      run: sudo apt-get update && sudo apt-get install -y libsodium-dev libsqlite3-dev pkg-config
 
+    # SQLite comes with the macOS SDK
     - name: Install libsodium (macOS)
       if: runner.os == 'macOS'
       run: brew install libsodium pkg-config
 
-    - name: Install libsodium (Windows)
+    - name: Install libsodium and SQLite (Windows)
       if: runner.os == 'Windows'
-      run: vcpkg install libsodium:x64-windows
+      run: vcpkg install libsodium:x64-windows sqlite3:x64-windows
 
     - name: Configure (Linux, macOS)
       if: runner.os != 'Windows'
