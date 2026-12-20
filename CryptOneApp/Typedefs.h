@@ -54,8 +54,6 @@ struct CryptHeader {
 
 #ifdef WIN32
 	#define GETCH _getch
-#else
-	#define GETCH getch
 #endif
 
 

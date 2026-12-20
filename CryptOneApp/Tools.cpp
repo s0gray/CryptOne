@@ -20,6 +20,7 @@
 
 #include <memory>
 #include <algorithm>
+#include <cstdlib>
 #include <codecvt>
 
 #ifdef WIN32
@@ -96,15 +97,6 @@ std::string	 Tools::cleanChar(const std::string& str, char c) {
 }
 
 
-std::string Tools::getDeleteFileCommand() {
-#ifdef WIN32
-	return "del";
-#else
-	return "rm";
-#endif
-}
-
-
 // trim from start (in place)
 void Tools::ltrim(std::string& s) {
 	s.erase(s.begin(), std::find_if(s.begin(), s.end(), [](unsigned char ch) {
@@ -144,6 +136,11 @@ std::string Tools::decodeFolder(const std::string &folder) {
 	std::string homeDir = Tools::wideToChar(path); 
 	result = homeDir;
 	result += folder.substr(off + 1, folder.size() - off - 1);	
+#else
+	const char* home = std::getenv("HOME");
+	if (!home || !*home)
+		return folder;
+	result = folder.substr(0, off) + home + folder.substr(off + 1);
 #endif
 
 	return result;
