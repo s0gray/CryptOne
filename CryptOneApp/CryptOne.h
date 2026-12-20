@@ -20,16 +20,8 @@
 #include "ConfigFile.h"
 #include "SodiumGate.h"
 
-#ifndef WIN32
-	#include <cstdio>
-	#include <memory>
-	#include <stdexcept>
-	#include <string>
-	#include <array>
-#else
-	#include <windows.h>
-	#include <atlstr.h>
-#endif
+#include <string>
+#include <vector>
 
 
 #define KEY_FILENAME		"key0001.ekey"
@@ -44,6 +36,8 @@ class CryptOne
 
 		RetCode		loadEncryptedKeyFromFile(const std::string& fileName, std::string& key);
 		RetCode		generateKeyWithPass(const std::string& fileName);
+		RetCode		upgradeKeyFile(const std::string& fileName);
+		std::string	getKeyFilePath(const std::string& fileName) const;
 		RetCode		generateKey(const char* outputFileName);
 		RetCode		encryptFileWithPassKey(const std::string& inputFile, const std::string& keyFile, const std::string& outputFileName);
 		RetCode		encryptFile(const char* inputFile, const char* keyFile, const char* outputFileName);
@@ -58,12 +52,6 @@ class CryptOne
 		bool isExternalStoragePresent() const {
 			return mExternalStoragePresent;
 		}
-#ifdef WIN32
-		static std::string exec(const char* cmd);
-#else
-		static std::string exec(const char* cmd);
-#endif
-			
 protected:
 		RetCode loadConfig();
 		RetCode loadConfig(const char* folder);

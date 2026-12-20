@@ -29,6 +29,7 @@ public:
 	static RetCode		getRemovablesDrives(std::vector<std::string>& result);
 	static RetCode		getKeyFolder(std::string& folder);
 	static bool			isFolderPresent(const char* folder);
+	static bool			isFilePresent(const std::string& fileName);
 
 };
 

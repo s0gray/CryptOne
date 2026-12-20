@@ -21,6 +21,7 @@
 #include <sstream>
 #include <fstream>
 #include <iostream>
+#include <filesystem>
 
 #include "Log.h"
 
@@ -28,7 +29,7 @@
 	#include <Windows.h>
 	#include <conio.h>
 #else
-	#include <curses.h>
+	#include <cstdlib>
 	#include <string.h>
 
 	#include <sys/stat.h>
@@ -42,6 +43,7 @@ RetCode FileTools::loadFileA(const std::string& fileName, std::string& result) {
 	if (!file.is_open()) return eBadFile;
 
 	size = file.tellg();
+	if (size < 0) return eBadFile;
 	len = (unsigned int)size;
 
 	std::unique_ptr<char[]> memblock(new char[len]);
@@ -55,11 +57,12 @@ RetCode FileTools::loadFileA(const std::string& fileName, std::string& result) {
 
 
 RetCode FileTools::writeFileA(const std::string& fileName, const std::string& body) noexcept {
-	auto myfile = std::fstream(fileName, std::ios::out | std::ios::binary);
+	std::ofstream myfile(fileName, std::ios::out | std::ios::binary | std::ios::trunc);
+	if (!myfile.is_open())
+		return eBadFile;
 	myfile.write(body.c_str(), body.size());
 	myfile.close();
-
-	return eOk;
+	return myfile.fail() ? eBadFile : eOk;
 }
 
 
@@ -99,6 +102,28 @@ RetCode FileTools::getRemovablesDrives(std::vector<std::string>& result) {
 			result.push_back(*it);
 		}
 	}
+#else
+	// mounted removable media: /media/$USER and /run/media/$USER on Linux, /Volumes on macOS
+	std::vector<std::string> roots;
+#ifdef __APPLE__
+	roots.push_back("/Volumes");
+#else
+	const char* user = std::getenv("USER");
+	if (user && *user) {
+		roots.push_back(std::string("/media/") + user);
+		roots.push_back(std::string("/run/media/") + user);
+	}
+#endif
+	std::error_code ec;
+	for (const std::string& root : roots) {
+		for (const auto& entry : std::filesystem::directory_iterator(root, ec)) {
+			std::error_code ec2;
+			// on macOS the system volume is a symlink to "/"
+			if (!entry.is_directory(ec2) || entry.is_symlink(ec2))
+				continue;
+			result.push_back(entry.path().string());
+		}
+	}
 #endif
 	return eOk;
 }
@@ -126,10 +151,10 @@ RetCode FileTools::getKeyFolder(std::string& folder) {
 	for (size_t i = 0; i < removeableDrives.size(); i++) {
 		std::cout << "Press [" << i << "] to choose drive [" << removeableDrives.at(i) << "]" << std::endl;
 	}
-	char ch = GETCH();
-
-	int choice = ch = '0';
-	if (choice >= 0 && choice < removeableDrives.size()) {
+	std::string line;
+	std::getline(std::cin, line);
+	int choice = (line.size() == 1 && line[0] >= '0' && line[0] <= '9') ? line[0] - '0' : -1;
+	if (choice >= 0 && choice < (int)removeableDrives.size()) {
 		folder = removeableDrives.at(choice);
 		return eOk;
 	}
@@ -150,4 +175,9 @@ bool FileTools::isFolderPresent(const char *folder) {
 		return true;
 	else
 		return false;
+}
+
+bool FileTools::isFilePresent(const std::string& fileName) {
+	std::error_code ec;
+	return std::filesystem::exists(fileName, ec);
 }

@@ -43,27 +43,43 @@ cloudFolder3=~\OneDrive
 # if not set - automatically find removable drive
 #keyFolder=d:\
 ```
-## Windows ##
+## Building ##
 
-C++
+CryptOne is a cross-platform C++17 console tool (Windows, Linux, macOS), built with CMake.
+It needs [libsodium](https://github.com/jedisct1/libsodium) and the `tar` command (built into Windows 10 and later).
 
-Visual Studio 2022 (x64 Debug/Release)
+### Linux ###
 
-Uses libsodium  ( https://github.com/jedisct1/libsodium )
+```
+sudo apt-get install cmake pkg-config libsodium-dev
+cmake -S . -B build -DCMAKE_BUILD_TYPE=Release
+cmake --build build
+ctest --test-dir build
+```
 
-Download libsodium and copy includes and libraries to /libs folder
+### macOS ###
 
-Open CryptOne.sln and build
+```
+brew install cmake pkg-config libsodium
+cmake -S . -B build -DCMAKE_BUILD_TYPE=Release
+cmake --build build
+ctest --test-dir build
+```
 
+### Windows ###
 
-## Linux ##
+With Visual Studio 2022 and [vcpkg](https://vcpkg.io):
 
-$ mkdir build
+```
+vcpkg install libsodium:x64-windows
+cmake -S . -B build -A x64 -DCMAKE_TOOLCHAIN_FILE=<vcpkg root>/scripts/buildsystems/vcpkg.cmake
+cmake --build build --config Release
+ctest --test-dir build -C Release
+```
 
-$ sudo apt-get install libncurses5-dev libsodium-dev
+Visual Studio can also open the folder directly as a CMake project.
 
-$ make
+## Key file ##
 
-
-
-
+Since 1.1.0 the key on the USB stick is protected with Argon2id, and a wrong password is reported instead of producing a wrong key.
+Key files made by 1.0.x still work. Run `CryptOne upgrade-key` once to re-protect an old key file; the key itself does not change, so existing encrypted archives stay readable. The old file is kept next to it as `key0001.ekey.v1.bak`.

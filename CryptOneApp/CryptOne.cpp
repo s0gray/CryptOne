@@ -19,14 +19,19 @@
 
 #include "Log.h"
 #include "FileTools.h"
+#include "Tools.h"
 
+#include "KeyFile.h"
+
+#include <sodium.h>
+
+#include <cstring>
+#include <filesystem>
 #include <iostream>
 
 #ifdef WIN32
     #include <conio.h>
 #else
-    #include <curses.h>
-    #include <string.h>
     #include <unistd.h>
 #endif
 
@@ -59,7 +64,14 @@ RetCode CryptOne::initialize() {
         LOGGER("Not loaded config file");
     }
 
-    if (ret1 != eOk) {
+    if (ret1 == eOk) {
+        mKeyFolder = Tools::decodeFolder(mKeyFolder);
+        mExternalStoragePresent = FileTools::isFolderPresent(mKeyFolder.c_str());
+        if (!mExternalStoragePresent) {
+            LOGGER("Configured keyFolder [%s] not found", mKeyFolder.c_str());
+        }
+    }
+    else {
         // keyFolder was not found in config file or config file was not loaded at all
         RetCode ret2 = FileTools::getKeyFolder(mKeyFolder);
         if (ret2 == eNotFound) {
@@ -92,243 +104,110 @@ RetCode CryptOne::loadEncryptedKeyFromFile(const std::string& fileName, std::str
         LOGGER("Can not load encrypted key from file [%s]", fileName.c_str());
         return ret;
     }
-    std::string salt;
-    std::string password;
-    std::string secretEncrypted;
 
-    salt = fileData.substr(0, 32);
-    secretEncrypted = fileData.substr(32, 32);
-
-    password = enterPassword("Please enter password for encryption of key: ");
-    std::string hashed;
-
-    ret = cryptoGate.hashDataSHA256(salt + password, hashed);
-    if (ret != eOk) {
-        LOGGER("Can not Hash password");
+    std::string password = enterPassword("Please enter password for encryption of key: ");
+    bool isLegacy = false;
+    ret = KeyFile::unwrap(fileData, password, key, isLegacy);
+    sodium_memzero(&password[0], password.size());
+    if (ret == eBadArg) {
+        LOGGER("Wrong password or damaged key file [%s]", fileName.c_str());
         return ret;
     }
-    std::string xored;
-    ret = cryptoGate.xorData(secretEncrypted, hashed, secretEncrypted.size(), xored);
     if (ret != eOk) {
-        LOGGER("Can not Xor password");
+        LOGGER("Unsupported or damaged key file [%s]", fileName.c_str());
         return ret;
     }
-    key = xored;
+    if (isLegacy) {
+        LOGGER("Key file uses the old weak password format. Run 'CryptOne upgrade-key' to protect it with Argon2id.");
+    }
     return eOk;
 }
 
-#ifndef WIN32
-std::string CryptOne::exec(const char* cmd) {
-    std::array<char, 128> buffer;
-    std::string result;
-    std::unique_ptr<FILE, decltype(&pclose)> pipe(popen(cmd, "r"), pclose);
-    if (!pipe) {
-        throw std::runtime_error("popen() failed!");
-    }
-    while (fgets(buffer.data(), buffer.size(), pipe.get()) != nullptr) {
-        result += buffer.data();
-    }
-    return result;
+
+
+std::string CryptOne::getKeyFilePath(const std::string& fileName) const {
+    if (mKeyFolder.empty())
+        return fileName;
+    return (std::filesystem::path(mKeyFolder) / fileName).string();
 }
-#else
-//
-// Execute a command and get the results. (Only standard output)
-//
-/*
-CStringA CryptOne::exec(const wchar_t* cmd )
-{
-    CStringA strResult;
-    HANDLE hPipeRead, hPipeWrite;
-
-    SECURITY_ATTRIBUTES saAttr = { sizeof(SECURITY_ATTRIBUTES) };
-    saAttr.bInheritHandle = TRUE; // Pipe handles are inherited by child process.
-    saAttr.lpSecurityDescriptor = NULL;
-
-    // Create a pipe to get results from child's stdout.
-    if (!CreatePipe(&hPipeRead, &hPipeWrite, &saAttr, 0))
-        return strResult;
-
-    STARTUPINFOW si = { sizeof(STARTUPINFOW) };
-    si.dwFlags = STARTF_USESHOWWINDOW | STARTF_USESTDHANDLES;
-    si.hStdOutput = hPipeWrite;
-    si.hStdError = hPipeWrite;
-    si.wShowWindow = SW_HIDE; // Prevents cmd window from flashing.
-                              // Requires STARTF_USESHOWWINDOW in dwFlags.
-
-    PROCESS_INFORMATION pi = { 0 };
-
-    BOOL fSuccess = CreateProcessW(NULL, (LPWSTR)cmd, NULL, NULL, TRUE, CREATE_NEW_CONSOLE, NULL, NULL, &si, &pi);
-    if (!fSuccess)
-    {
-        CloseHandle(hPipeWrite);
-        CloseHandle(hPipeRead);
-        return strResult;
-    }
-
-    bool bProcessEnded = false;
-    for (; !bProcessEnded;)
-    {
-        // Give some timeslice (50 ms), so we won't waste 100% CPU.
-        bProcessEnded = WaitForSingleObject(pi.hProcess, 50) == WAIT_OBJECT_0;
-
-        // Even if process exited - we continue reading, if
-        // there is some data available over pipe.
-        for (;;)
-        {
-            char buf[1024];
-            DWORD dwRead = 0;
-            DWORD dwAvail = 0;
-
-            if (!::PeekNamedPipe(hPipeRead, NULL, 0, NULL, &dwAvail, NULL))
-                break;
-
-            if (!dwAvail) // No data available, return
-                break;
-
-            if (!::ReadFile(hPipeRead, buf, min(sizeof(buf) - 1, dwAvail), &dwRead, NULL) || !dwRead)
-                // Error, the child process might ended
-                break;
-
-            buf[dwRead] = 0;
-            strResult += buf;
-        }
-    } //for
-
-    CloseHandle(hPipeWrite);
-    CloseHandle(hPipeRead);
-    CloseHandle(pi.hProcess);
-    CloseHandle(pi.hThread);
-    return strResult;
-} //ExecCmd
-*/
-std::string CryptOne::exec(const char* cmd)
-{
-   // LOGGER("exec [%s]", cmd);
-
-    CStringA strResult;
-    HANDLE hPipeRead, hPipeWrite;
-
-    SECURITY_ATTRIBUTES saAttr = { sizeof(SECURITY_ATTRIBUTES) };
-    saAttr.bInheritHandle = TRUE; // Pipe handles are inherited by child process.
-    saAttr.lpSecurityDescriptor = NULL;
-
-    // Create a pipe to get results from child's stdout.
-    if (!CreatePipe(&hPipeRead, &hPipeWrite, &saAttr, 0))
-        return std::string( strResult, strResult.GetLength());
-
-    STARTUPINFOA si = { sizeof(STARTUPINFOW) };
-    si.dwFlags = STARTF_USESHOWWINDOW | STARTF_USESTDHANDLES;
-    si.hStdOutput = hPipeWrite;
-    si.hStdError = hPipeWrite;
-    si.wShowWindow = SW_HIDE; // Prevents cmd window from flashing.
-                              // Requires STARTF_USESHOWWINDOW in dwFlags.
-
-    PROCESS_INFORMATION pi = { 0 };
-    BOOL fSuccess = CreateProcessA(NULL, (LPSTR)cmd, NULL, NULL, TRUE, CREATE_NEW_CONSOLE,
-        NULL, NULL, &si, &pi);
-
-    if (!fSuccess) {
-        CloseHandle(hPipeWrite);
-        CloseHandle(hPipeRead);
-        return std::string(strResult, strResult.GetLength());
-    }
-
-    bool bProcessEnded = false;
-    for (; !bProcessEnded;)
-    {
-        // Give some timeslice (50 ms), so we won't waste 100% CPU.
-        bProcessEnded = WaitForSingleObject(pi.hProcess, 50) == WAIT_OBJECT_0;
-
-        // Even if process exited - we continue reading, if
-        // there is some data available over pipe.
-        for (;;) {
-            char buf[1024];
-            DWORD dwRead = 0;
-            DWORD dwAvail = 0;
-
-            if (!::PeekNamedPipe(hPipeRead, NULL, 0, NULL, &dwAvail, NULL))
-                break;
-
-            if (!dwAvail) // No data available, return
-                break;
-
-            if (!::ReadFile(hPipeRead, buf, min(sizeof(buf) - 1, dwAvail), &dwRead, NULL) || !dwRead)
-                // Error, the child process might ended
-                break;
-
-            buf[dwRead] = 0;
-            strResult += buf;
-        }
-    } //for
-
-    CloseHandle(hPipeWrite);
-    CloseHandle(hPipeRead);
-    CloseHandle(pi.hProcess);
-    CloseHandle(pi.hThread);
-    return std::string(strResult, strResult.GetLength());
-} //ExecCmd
-#endif
-
 
 /**
-*   Encrypted key file format
-*   1. generate salt
-*   2. [salt + pass] -> hash
-*   3. [salt] [key XOR hash]
-* 
-*   file : [salt] + [xored] 
+*   Generates a random secret key and stores it on the key folder,
+*   protected by a password (see KeyFile.h for the format)
 */
 RetCode CryptOne::generateKeyWithPass(const std::string& fileName) {
-    std::string outputFileName = getKeyFolder() + fileName;
+    const std::string outputFileName = getKeyFilePath(fileName);
+    if (FileTools::isFilePresent(outputFileName)) {
+        LOGGER("Key file [%s] already exists, not overwriting it", outputFileName.c_str());
+        return eFatal;
+    }
 
-  //  LOGGER("outputFileName [%s]", outputFileName.c_str());
     std::string secret;
-    RetCode ret = cryptoGate.generateSecretKey(secret);
-    ASSERTME(ret);
+    ASSERTME(cryptoGate.generateSecretKey(secret));
 
- //   LOGGER("generateSecretKey ret %u, len = %u", ret, cryptUnit.getSecretKeyLength());
-
-    std::string password1;
-    password1 = enterPassword("Please enter password for encryption of the key: ");
-
-    std::string password2;
-    password2 = enterPassword("For safety please re-enter password for encryption of the key: ");
-
-    if (password1.compare(password2)!=0) {
+    std::string password1 = enterPassword("Please enter password for encryption of the key: ");
+    std::string password2 = enterPassword("For safety please re-enter password for encryption of the key: ");
+    if (password1.compare(password2) != 0) {
         std::cout << "Passwords are different.. exiting" << std::endl;
         return eFatal;
     }
 
-    std::string salt;
-    ASSERTME(cryptoGate.generateSecretKey(salt) );
-   // LOG_DATA(2, "salt", salt.c_str(), salt.size());
-
-    std::string material = salt + password1;
-    std::string hashed;
-    ret = cryptoGate.hashDataSHA256(material, hashed);
+    std::string output;
+    RetCode ret = KeyFile::wrap(secret, password1, output);
+    sodium_memzero(&secret[0], secret.size());
+    sodium_memzero(&password1[0], password1.size());
+    sodium_memzero(&password2[0], password2.size());
     if (ret != eOk) {
-        LOGGER("Can not Hash password");
+        LOGGER("Can not protect key with password");
         return ret;
     }
-    std::string xored;
-    ret = cryptoGate.xorData(secret, hashed, secret.size(), xored);
-    if (ret != eOk) {
-        LOGGER("Can not XOR password");
-        return ret;
-    }
-   // LOG_DATA(2, "XORed key", xored.c_str(), xored.size());
-
-    std::string output = salt + xored;
-   // LOG_DATA(2, "output", output.c_str(), output.size());
 
     ret = FileTools::writeFileA(outputFileName, output);
     if (ret == eOk) {
-        LOGGER("Written  bytes to []");// , cryptUnit.getSecretKeyLength(), outputFileName);
+        LOGGER("Written key to [%s]", outputFileName.c_str());
     }
     else {
-        LOGGER("Can not write data to []");// , outputFileName);
+        LOGGER("Can not write key to [%s]", outputFileName.c_str());
     }
     return ret;
+}
+
+/**
+*   Re-protects an existing key file with the current format (Argon2id).
+*   The secret key itself does not change, so existing encrypted data stays readable.
+*/
+RetCode CryptOne::upgradeKeyFile(const std::string& fileName) {
+    const std::string path = getKeyFilePath(fileName);
+    std::string fileData;
+    if (FileTools::loadFileA(path, fileData) != eOk) {
+        LOGGER("Can not load key file [%s]", path.c_str());
+        return eNotFound;
+    }
+
+    std::string password = enterPassword("Please enter current password of the key: ");
+    std::string secret;
+    bool isLegacy = false;
+    RetCode ret = KeyFile::unwrap(fileData, password, secret, isLegacy);
+    if (ret != eOk) {
+        LOGGER("Wrong password or damaged key file [%s]", path.c_str());
+        return ret;
+    }
+    if (!isLegacy) {
+        LOGGER("Key file [%s] already uses the current format", path.c_str());
+        return eOk;
+    }
+
+    std::string output;
+    ret = KeyFile::wrap(secret, password, output);
+    sodium_memzero(&secret[0], secret.size());
+    sodium_memzero(&password[0], password.size());
+    ASSERTME(ret);
+
+    const std::string backup = path + ".v1.bak";
+    ASSERTME(FileTools::writeFileA(backup, fileData));
+    ASSERTME(FileTools::writeFileA(path, output));
+    LOGGER("Key file upgraded. Old file kept as [%s]; delete it once you have checked that decryption works.", backup.c_str());
+    return eOk;
 }
 
 
@@ -349,7 +228,7 @@ RetCode CryptOne::encryptFileWithPassKey(
     ASSERTME(FileTools::loadFileA(inputFile, plain));
     LOGGER("Loaded %u kBytes from [%s]", plain.size() / 1024, inputFile.c_str());
 
-    std::string keyFile = mKeyFolder  + keyFileName;
+    std::string keyFile = getKeyFilePath(keyFileName);
     std::string plainKey;
     ASSERTME( loadEncryptedKeyFromFile(keyFile, plainKey));
 
@@ -382,7 +261,7 @@ RetCode CryptOne::encryptFile(const char* inputFile, const char* keyFile, const 
     ASSERTME(FileTools::loadFileA(keyFile, secret) );
 
     std::string encrypted, nonce;
-    ASSERTME(cryptoGate.encryptDataSymmetric(data, secret, encrypted, nonce) );
+    ASSERTME(cryptoGate.encryptDataSymmetric(data, encrypted, nonce, secret) );
 
     CryptHeader header;
     header.plainDataSize = data.size();
@@ -413,7 +292,7 @@ RetCode CryptOne::decryptFileWithPassKey(const std::string& inputFile,
         return eBadFile;
     }
     std::string plainKey;
-    ASSERTME( loadEncryptedKeyFromFile(mKeyFolder + keyFile, plainKey) );
+    ASSERTME( loadEncryptedKeyFromFile(getKeyFilePath(keyFile), plainKey) );
 
     CryptHeader* header = (CryptHeader*)data.c_str();
     const byte* encrypted = (const byte*)data.c_str() + sizeof(CryptHeader);

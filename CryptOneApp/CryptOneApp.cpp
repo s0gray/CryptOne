@@ -21,19 +21,28 @@
 #include "Tools.h"
 #include "FileTools.h"
 #include "Log.h"
+#include "Process.h"
 
 #include <chrono>
+#include <filesystem>
 
-#ifndef WIN32
-#include <string.h>
-#endif
+#include <cstring>
 
-#define APP_VERSION     "1.0.6"
+#define APP_VERSION     "1.1.0"
 
 #define DEFAULT_ENCRPYTED_FILENAME      "crypt-one-data.tar.gz.enc"
 #define DEFAULT_COMPRESSED_FILENAME     "crypt-one-data.tar.gz"
 
 CryptOne cryptOne;
+
+// deletes a temporary file; reports but does not fail if it is already gone
+static void removeFile(const std::string& fileName) {
+    std::error_code ec;
+    std::filesystem::remove(fileName, ec);
+    if (ec) {
+        LOGGER("Could not delete [%s]: %s", fileName.c_str(), ec.message().c_str());
+    }
+}
 
 RetCode compressFolder(const char *folder, const std::string& compressedFile) {
     if (!FileTools::isFolderPresent(folder)) {
@@ -48,11 +57,17 @@ RetCode compressFolder(const char *folder, const std::string& compressedFile) {
     LOGGER("Compressing folder [%s] to file [%s]..", folder, compressedFile.c_str());
     auto start_time = std::chrono::high_resolution_clock::now();
 
-    std::string res = CryptOne::exec(("tar -czf " + compressedFile + std::string(" ") + folder).c_str());
+    // no shell: the folder name is passed to tar as one argument, as-is
+    int rc = Process::run({ "tar", "-czf", compressedFile, "--", folder });
+    if (rc != 0) {
+        LOGGER("tar failed with code %d", rc);
+        removeFile(compressedFile);
+        return eFatal;
+    }
     auto end_time = std::chrono::high_resolution_clock::now();
     auto time = end_time - start_time;
     // encrypt
-    LOGGER("Compressed for %ld ms", time / std::chrono::milliseconds(1));
+    LOGGER("Compressed for %ld ms", (long)(time / std::chrono::milliseconds(1)));
 
     return eOk;
 }
@@ -71,12 +86,15 @@ int decryptAndDecompress(const std::string &inputFile) {
     auto start_time = std::chrono::high_resolution_clock::now();
 
     LOGGER("Decompressing file [%s]", compressedFile.c_str());
-    CryptOne::exec(("tar xf " + compressedFile).c_str());
+    int rc = Process::run({ "tar", "-xzf", compressedFile });
     auto end_time = std::chrono::high_resolution_clock::now();
     auto time = end_time - start_time;
-    LOGGER("Decompressed for %ld ms", time / std::chrono::milliseconds(1));
-
-    CryptOne::exec((Tools::getDeleteFileCommand() + " " + compressedFile).c_str());
+    removeFile(compressedFile);
+    if (rc != 0) {
+        LOGGER("tar failed with code %d", rc);
+        return 1;
+    }
+    LOGGER("Decompressed for %ld ms", (long)(time / std::chrono::milliseconds(1)));
     return 0;
 }
 
@@ -128,6 +146,7 @@ int main(int argc, char* argv[])
         LOGGER("   encrypt - encrypt folder for cloud (folder to file)");
         LOGGER("   down - get encrypted data from cloud");
         LOGGER("   up - upload encrypted data to cloud");
+        LOGGER("   upgrade-key - re-protect an old key file with Argon2id (key itself unchanged)");
         return 1;
     }
 
@@ -142,6 +161,13 @@ int main(int argc, char* argv[])
         return cryptOne.generateKeyWithPass(KEY_FILENAME);
     }
     /// END  [ GENERATE - KEY ]
+
+    /// START  [ UPGRADE - KEY ]
+    if (!strcmp(argv[1], "upgrade-key")) {
+        LOGGER("Re-protect key file on USB stick with Argon2id");
+        return cryptOne.upgradeKeyFile(KEY_FILENAME) == eOk ? 0 : 1;
+    }
+    /// END  [ UPGRADE - KEY ]
 
     /// START  [ PUSH ]
     if (!strcmp(argv[1], "push")) {
@@ -165,12 +191,13 @@ int main(int argc, char* argv[])
       
         LOGGER("Encrypting file [%s]..", compressedFile.c_str());
         RetCode r = cryptOne.encryptFileWithPassKey(compressedFile, KEY_FILENAME, DEFAULT_ENCRPYTED_FILENAME);
+        // the unencrypted archive must not stay on disk
+        removeFile(compressedFile);
         if (r != eOk) {
             LOGGER("Failed to encrypt compressed folder");
             return 1;
         }
-        std::string encryptedFile = compressedFile + ".enc";        
-        return up(cloudIndex, encryptedFile);
+        return up(cloudIndex, DEFAULT_ENCRPYTED_FILENAME);
     }
     /// END  [ PUSH ]
 
@@ -276,7 +303,7 @@ int main(int argc, char* argv[])
             argc>3 ? argv[3] : DEFAULT_ENCRPYTED_FILENAME);
 
         // now delete temporary compressed unencrypred file
-        std::string res = CryptOne::exec(("del " + compressedFile).c_str());
+        removeFile(compressedFile);
         if (ret != eOk) {
             LOGGER("Failed to encrypt compressed folder");
             return 1;
