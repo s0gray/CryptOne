@@ -127,7 +127,12 @@ static void testTarWithoutShell() {
 	const fs::path oldCwd = fs::current_path();
 	fs::current_path(work);
 
-	const std::string folder = "my data; echo injected > pwned & x";
+	// characters a shell would act on; Windows does not allow < > | " in names
+#ifdef WIN32
+	const std::string folder = "my data & echo injected; x %PATH% ^ (y)";
+#else
+	const std::string folder = "my data; touch pwned & $(touch pwned) `touch pwned` > x";
+#endif
 	fs::create_directories(folder);
 	{ std::ofstream(fs::path(folder) / "a.txt") << "hello"; }
 
@@ -153,12 +158,18 @@ int main() {
 		std::cerr << "sodium_init failed" << std::endl;
 		return 1;
 	}
-	testKeyFileRoundTrip();
-	testKeyFileWrongPassword();
-	testKeyFileTampered();
-	testKeyFileLegacy();
-	testSymmetricRoundTrip();
-	testTarWithoutShell();
+	try {
+		testKeyFileRoundTrip();
+		testKeyFileWrongPassword();
+		testKeyFileTampered();
+		testKeyFileLegacy();
+		testSymmetricRoundTrip();
+		testTarWithoutShell();
+	}
+	catch (const std::exception& e) {
+		std::cerr << "unexpected exception: " << e.what() << std::endl;
+		return 1;
+	}
 
 	if (failures) {
 		std::cerr << failures << " check(s) failed" << std::endl;
